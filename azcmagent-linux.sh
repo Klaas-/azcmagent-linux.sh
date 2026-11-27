@@ -30,6 +30,8 @@ install_curl=0
 arm64=0
 noproxy=0
 forceupgrade=0
+# correlationId can optionally be passed in by the portal-generated onboarding script.
+correlationId=${correlationId:-}
 
 # Commands that involve pipes will have return value of '0' only if all parts execute successfully
 set -o pipefail 
@@ -47,7 +49,8 @@ function log_failure() {
   fi
   
   message=${2:0:500}
-  logBody="{\"subscriptionId\":\"${subscriptionId}\",\"resourceGroup\":\"${resourceGroup}\",\"tenantId\":\"${tenantId}\",\"location\":\"${location}\",\"correlationId\":\"${correlationId}\",\"authType\":\"${authType}\",\"operation\":\"${operation}\",\"namespace\":\"${provider}\",\"osType\":\"linux\",\"messageType\":\"$1\",\"message\":\"${message}\"}"
+  smbiosUuid=$(sudo cat /sys/class/dmi/id/product_uuid 2>/dev/null | tr -d '[:space:]' || true)
+  logBody="{\"subscriptionId\":\"${subscriptionId}\",\"resourceGroup\":\"${resourceGroup}\",\"tenantId\":\"${tenantId}\",\"location\":\"${location}\",\"correlationId\":\"${correlationId}\",\"authType\":\"${authType}\",\"operation\":\"${operation}\",\"namespace\":\"${provider}\",\"osType\":\"linux\",\"messageType\":\"$1\",\"message\":\"${message}\",\"smbiosUuid\":\"${smbiosUuid}\"}"
 
   his_endpoint=https://gbl.his.arc.azure.com
   if [ "${cloud}" = "AzureUSGovernment" ]; then
@@ -317,8 +320,13 @@ case "$key" in
 	forceupgrade=1
 	shift
 	;;
+    -c|--correlationid)
+	correlationId="$2"
+	shift
+	shift
+	;;
     -h|--help)
-	echo "Usage: $0 [--proxy <proxy>] [--output <output file>] [--altdownload <alternate download file>] [--althisendpoint <alternate his endpoint for logging failures>] [--tempdir <alternate temp directory>]"
+	echo "Usage: $0 [--proxy <proxy>] [--output <output file>] [--altdownload <alternate download file>] [--althisendpoint <alternate his endpoint for logging failures>] [--tempdir <alternate temp directory>] [--correlationid <correlation id>]"
 	echo "For example: $0 --proxy \"localhost:8080\" --output out.json --altdownload http://aka.ms/alternateAzcmagent.deb --altdownload https://gbl.his.arc.azure.com --tempdir ${HOME}/tmp"
         echo "To clear the proxy setting, specify --proxy with two double quotes, i.e.: $0 --proxy \"\""
 	exit 0
@@ -438,6 +446,12 @@ case "${distro}" in
         elif [ "${distro_major_version}" -eq 8 ]; then
             echo "Configuring for CentOS 8..."
             rpm_distro=rhel/8 # Use RHEL repository for CentOS 8
+        elif [ "${distro_major_version}" -eq 9 ]; then
+            echo "Configuring for CentOS 9..."
+            rpm_distro=rhel/9 # Use RHEL repository for CentOS 9
+        elif [ "${distro_major_version}" -eq 10 ]; then
+            echo "Configuring for CentOS 10..."
+            rpm_distro=rhel/10 # Use RHEL repository for CentOS 10 
         else
             exit_failure 133 "$0: unsupported Linux distribution: ${distro}:${distro_major_version}.${distro_minor_version}. For supported OSs, see https://learn.microsoft.com/en-us/azure/azure-arc/servers/prerequisites#supported-operating-systems"
         fi
@@ -618,6 +632,9 @@ case "${distro}" in
         elif [ "${distro_major_version}" -eq 24 ] && [ "${distro_minor_version}" -eq 04 ]; then
             echo "Configuring for Ubuntu 24.04..."
 	        deb_distro=ubuntu/24.04
+        elif [ "${distro_major_version}" -eq 26 ] && [ "${distro_minor_version}" -eq 04 ]; then
+            echo "Configuring for Ubuntu 26.04..."
+	        deb_distro=ubuntu/26.04
         else
             exit_failure 133 "$0: unsupported Linux distribution: ${distro}:${distro_major_version}.${distro_minor_version}. For supported OSs, see https://learn.microsoft.com/en-us/azure/azure-arc/servers/prerequisites#supported-operating-systems"
         fi
@@ -664,9 +681,6 @@ case "${distro}" in
     # Azure Linux
     *zure\ Linux*)
         if [ "${distro_major_version}" -eq 3 ]; then
-            if [ ${arm64} -eq 1 ]; then
-                exit_failure 133 "$0: ARM64 for Azure Linux 3 is currently not supported. For supported OSs, see https://learn.microsoft.com/en-us/azure/azure-arc/servers/prerequisites#supported-operating-systems"            
-            fi
             echo "Configuring for Azure Linux 3..."
         else
             exit_failure 133 "$0: unsupported Linux distribution: ${distro}:${distro_major_version}.${distro_minor_version}. For supported OSs, see https://learn.microsoft.com/en-us/azure/azure-arc/servers/prerequisites#supported-operating-systems"
