@@ -69,13 +69,13 @@ function log_failure() {
 
     if [ ${use_wget} -eq 1 ]; then
         if [ -n "${proxy}" ]; then
-            sudo wget -qO- -e use_proxy=yes -e https_proxy=${proxy} --method=PUT --body-data="$logBody" ${his_endpoint}/log &> /dev/null || true
+            sudo wget -qO- -e use_proxy=yes -e "https_proxy=${proxy}" --method=PUT --body-data="$logBody" ${his_endpoint}/log &> /dev/null || true
         else
             sudo wget -qO- --method=PUT --body-data="$logBody" ${his_endpoint}/log &> /dev/null || true
         fi
     elif [ ${use_curl} -eq 1 ]; then
         if [ -n "${proxy}" ]; then
-            sudo curl -s -X PUT --proxy ${proxy} -d "$logBody" ${his_endpoint}/log &> /dev/null || true
+            sudo curl -s -X PUT --proxy "${proxy}" -d "$logBody" ${his_endpoint}/log &> /dev/null || true
         else
             sudo curl -s -X PUT -d "$logBody" ${his_endpoint}/log &> /dev/null || true
         fi
@@ -188,13 +188,13 @@ function download_file {
 
     if [ ${use_curl} -eq 1 ]; then
         if [ -n "${proxy}" ]; then
-            sudo curl --proxy ${proxy} "$1" -o "$2"
+            sudo curl --proxy "${proxy}" "$1" -o "$2"
         else
             sudo curl "$1" -o "$2"
         fi
     elif [ ${use_wget} -eq 1 ]; then
         if [ -n "${proxy}" ]; then
-            sudo wget -e use_proxy=yes -e http_proxy=${proxy} "$1" -O "$2"
+            sudo wget -e use_proxy=yes -e "http_proxy=${proxy}" "$1" -O "$2"
         else
             sudo wget "$1" -O "$2"
         fi
@@ -212,13 +212,13 @@ function resolveDesiredVersion {
             if [ $zypper -eq 1 ]; then
                 echo "Using Zypper package manager..."
                 if [ -n "${proxy}" ]; then
-                    sudo -E https_proxy=${proxy} zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" 2>/dev/null || true
+                    sudo -E "https_proxy=${proxy}" zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" 2>/dev/null || true
                 else
                     sudo zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" 2>/dev/null || true
                 fi
                 # Use --no-refresh to avoid refreshing SUSE subscription repos (may have invalid credentials on test VMs)
                 if [ -n "${proxy}" ]; then
-                    available_versions=$(sudo -E https_proxy=${proxy} zypper --no-refresh --gpg-auto-import-keys se -s azcmagent 2>/dev/null | grep azcmagent | grep -v '^|' | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) print $i}' | sort -V)
+                    available_versions=$(sudo -E "https_proxy=${proxy}" zypper --no-refresh --gpg-auto-import-keys se -s azcmagent 2>/dev/null | grep azcmagent | grep -v '^|' | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) print $i}' | sort -V)
                 else
                     available_versions=$(zypper --no-refresh --gpg-auto-import-keys se -s azcmagent 2>/dev/null | grep azcmagent | grep -v '^|' | awk '{for(i=1;i<=NF;i++) if ($i ~ /^[0-9]+\.[0-9]+\.[0-9]+/) print $i}' | sort -V)
                 fi
@@ -226,7 +226,7 @@ function resolveDesiredVersion {
             elif [ "$yum" = "yum" ]; then
                 echo "Using YUM package manager..."
                 if [ -n "${proxy}" ]; then
-                    available_versions=$(sudo -E https_proxy=${proxy} yum --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
+                    available_versions=$(sudo -E "https_proxy=${proxy}" yum --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 else
                     available_versions=$(yum  --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 fi
@@ -234,7 +234,7 @@ function resolveDesiredVersion {
             elif [ "$yum" = "dnf" ]; then
                 echo "Using DNF package manager..."
                 if [ -n "${proxy}" ]; then
-                    available_versions=$(sudo -E https_proxy=${proxy} dnf  --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
+                    available_versions=$(sudo -E "https_proxy=${proxy}" dnf  --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 else
                     available_versions=$(dnf --setopt=skip_if_unavailable=True --showduplicates -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 fi
@@ -242,7 +242,7 @@ function resolveDesiredVersion {
             elif [ "$yum" = "tdnf" ]; then
                 echo "Using TDNF package manager..."
                 if [ -n "${proxy}" ]; then
-                    available_versions=$(sudo -E https_proxy=${proxy} tdnf -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
+                    available_versions=$(sudo -E "https_proxy=${proxy}" tdnf -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 else
                     available_versions=$(tdnf -y list azcmagent 2>/dev/null | grep azcmagent | awk '{print $2}' | sort -V)
                 fi
@@ -269,6 +269,206 @@ function resolveDesiredVersion {
         fi
     fi
 }
+
+HIMDS_FIRST_SOCKET_VERSION=1.68
+
+HIMDS_SOCKET_UNITS="himdsd.socket himdsd-ipv6.socket himdsd-https.socket himdsd-https-ipv6.socket"
+
+HIMDS_MAINTENANCE_MARKER=/run/azcmagent-himds-maintenance
+
+# Set when this run released the units; the later phases key off it.
+himds_sockets_retired=0
+
+# True when version $1 is greater than or equal to version $2.
+function version_at_least {
+    [ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" = "$2" ]
+}
+
+# True when $1 looks like a dotted version number. `sort -V` ranks anything else
+# above the threshold, so an unrecognized value compared directly would answer
+# "keep" — the unsafe direction. Callers reject what they cannot compare.
+function version_like {
+    case "$1" in
+        [0-9]*.[0-9]*) return 0 ;;
+    esac
+    return 1
+}
+
+function himds_socket_units_present {
+    [ -f /lib/systemd/system/himdsd.socket ] || [ -f /usr/lib/systemd/system/himdsd.socket ]
+}
+
+function retire_himds_sockets {
+    sudo systemctl stop ${HIMDS_SOCKET_UNITS} 2>/dev/null || true
+    # A socket-activated himdsd inherited the listening descriptors, so it keeps
+    # both ports open after the units stop. Its own post-install script starts
+    # the service again.
+    sudo systemctl stop himdsd 2>/dev/null || true
+    sudo systemctl disable ${HIMDS_SOCKET_UNITS} 2>/dev/null || true
+    for unit in ${HIMDS_SOCKET_UNITS}; do
+        sudo rm -f /lib/systemd/system/${unit} /usr/lib/systemd/system/${unit}
+    done
+    sudo systemctl daemon-reload 2>/dev/null || true
+    # Every command above tolerates failure, so confirm rather than assume.
+    if himds_socket_units_present; then
+        echo "Warning: could not remove the HIMDS socket unit files. Ports 40342 and 40341 may stay reserved by systemd, and the agent being installed may be unable to bind them."
+    fi
+    himds_sockets_retired=1
+}
+
+function installed_agent_ships_socket_units {
+    [ -f /opt/azcmagent/datafiles/himdsd.socket ]
+}
+
+# Reports the installed azcmagent version, or an empty string when the package is
+# absent or the query fails. Zypper-based distributions use rpm too, so only the
+# dpkg and rpm cases are needed.
+function installed_agent_version {
+    {
+        if [ $apt -eq 1 ]; then
+            dpkg-query -W -f='${Version}' azcmagent 2>/dev/null
+        else
+            rpm -q --queryformat '%{VERSION}' azcmagent 2>/dev/null
+        fi
+    } | grep -E '^[0-9]+\.[0-9]+' || true
+}
+
+# Reports whether the package file supplied to --altdownload ships the socket
+# units. That file is the only description of what an alternate download is
+# about to install.
+function altdownload_ships_socket_units {
+    local listing
+    if [ $apt -eq 1 ]; then
+        listing=$(dpkg-deb -c "${tempdir}/azcmagent.deb" 2>/dev/null) || return 1
+    else
+        listing=$(rpm -qlp "${tempdir}/azcmagent.rpm" 2>/dev/null) || return 1
+    fi
+
+    case "${listing}" in
+        *"/himdsd.socket"*) return 0 ;;
+    esac
+    return 1
+}
+
+# Decides whether the socket units may stay bound across the transaction that is
+# about to run. Keeping them is what lets an upgrade hold both ports without
+# interruption: the incoming post-install script starts already-active units,
+# which preserves their listening sockets. An alternate download can be read
+# directly; a repository install has to be predicted, and the prediction always
+# errs toward releasing the ports.
+function prepare_himds_sockets_for_target {
+    himds_socket_units_present || return 0
+
+    if [ -n "${altdownloadfile}" ]; then
+        if altdownload_ships_socket_units; then
+            echo "Keeping the HIMDS socket units bound through the installation (the supplied package ships them)"
+            return 0
+        fi
+        echo "Releasing the HIMDS socket units so the agent being installed can bind ports 40342 and 40341 itself (the supplied package does not ship them)"
+        retire_himds_sockets
+        return 0
+    fi
+
+    if [ -z "${desired_version}" ]; then
+        local installed
+        installed=$(installed_agent_version)
+        if installed_agent_ships_socket_units && version_like "${installed}" && version_at_least "${installed}" "${HIMDS_FIRST_SOCKET_VERSION}"; then
+            echo "Keeping the HIMDS socket units bound through the installation (installed version ${installed} ships them)"
+            return 0
+        fi
+        echo "Releasing the HIMDS socket units so the agent being installed can bind ports 40342 and 40341 itself (installed version ${installed:-unknown} cannot vouch for what the repositories will install)"
+        retire_himds_sockets
+        return 0
+    fi
+
+    # An explicit version can name a package this script has never seen, so the
+    # version number is the only signal. The automatic-upgrade path always
+    # requests a version, making this the common case rather than a corner.
+    # Guessing wrong in the keep direction is repaired after the transaction by
+    # reconcile_himds_sockets_after_install.
+    if ! version_like "${desired_version}"; then
+        echo "Releasing the HIMDS socket units so the agent being installed can bind ports 40342 and 40341 itself (unrecognized requested version ${desired_version})"
+        retire_himds_sockets
+        return 0
+    fi
+
+    if version_at_least "${desired_version}" "${HIMDS_FIRST_SOCKET_VERSION}"; then
+        echo "Keeping the HIMDS socket units bound through the installation (requested version ${desired_version})"
+        return 0
+    fi
+
+    echo "Releasing the HIMDS socket units so the agent being installed can bind ports 40342 and 40341 itself (requested version ${desired_version})"
+    retire_himds_sockets
+}
+
+# Settles socket state against what the installed package turned out to ship,
+# which no pre-transaction check can know. Two cases need work: the units were
+# released and the maintenance marker has to be cleared (an agent predating
+# socket activation has no step that removes it, and a stale marker would
+# suppress activation for the next socket-aware install); or the units were kept
+# but the payload shows the new agent binds the ports itself, so they have to go
+# now to let its bind retry succeed.
+function reconcile_himds_sockets_after_install {
+    if [ ${himds_sockets_retired} -eq 1 ]; then
+        sudo rm -f ${HIMDS_MAINTENANCE_MARKER}
+        sudo systemctl daemon-reload 2>/dev/null || true
+        sudo systemctl start himdsd 2>/dev/null || true
+        return 0
+    fi
+
+    himds_socket_units_present || return 0
+    installed_agent_ships_socket_units && return 0
+
+    echo "The installed agent does not use HIMDS socket activation; releasing the socket units that were kept through the installation"
+    retire_himds_sockets
+    sudo rm -f ${HIMDS_MAINTENANCE_MARKER}
+    sudo systemctl start himdsd 2>/dev/null || true
+}
+
+# Puts back the units this run released, after a failed transaction that leaves
+# the socket-aware agent installed. Each unit file is checked before copying,
+# because a partially applied transaction may already have replaced datafiles
+# with an older agent's payload.
+function restore_himds_sockets {
+    if [ ${himds_sockets_retired} -ne 1 ]; then
+        return 0
+    fi
+
+    for unit in ${HIMDS_SOCKET_UNITS}; do
+        if [ -f /opt/azcmagent/datafiles/${unit} ]; then
+            sudo cp /opt/azcmagent/datafiles/${unit} /lib/systemd/system/${unit}
+        fi
+    done
+    sudo systemctl daemon-reload 2>/dev/null || true
+    sudo systemctl enable ${HIMDS_SOCKET_UNITS} 2>/dev/null || true
+    sudo systemctl start ${HIMDS_SOCKET_UNITS} 2>/dev/null || true
+    # The Debian prerm created the maintenance marker for an incoming postinst
+    # that never ran. himdsd.service has ConditionPathExists=!<marker>, so the
+    # start below would be refused silently, leaving the units holding both
+    # ports with nothing behind them. Clear it first.
+    sudo rm -f ${HIMDS_MAINTENANCE_MARKER}
+    sudo systemctl start himdsd 2>/dev/null || true
+    himds_sockets_retired=0
+}
+
+# Between retiring the units and reconciling afterwards, himdsd is stopped and
+# on Debian the marker is set. If the script dies in that window nothing else
+# clears the marker, and ConditionPathExists=!<marker> keeps the agent from
+# starting until the machine reboots and /run is cleared. post_install_debian,
+# the rpm %post, and both launchers all install the same guard.
+#
+# Clearing the marker and starting himdsd is deliberately all this does: the
+# transaction may have been interrupted anywhere, so datafiles cannot be trusted
+# to recreate the units from. Port protection returns on the next install.
+function cleanup_himds_sockets_on_exit {
+    if [ ${himds_sockets_retired} -ne 1 ]; then
+        return 0
+    fi
+
+    sudo rm -f ${HIMDS_MAINTENANCE_MARKER}
+    sudo systemctl start himdsd 2>/dev/null || true
+}
+trap cleanup_himds_sockets_on_exit EXIT
 
 # Check whether to use curl or wget
 use_curl_or_wget
@@ -424,7 +624,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -460,7 +660,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -498,7 +698,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -530,7 +730,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} zypper install -y curl
+                sudo -E "https_proxy=${proxy}" zypper install -y curl
             else
                 sudo -E zypper install -y curl
             fi
@@ -553,7 +753,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -593,10 +793,10 @@ case "${distro}" in
         fi
         # Update package lists and install required packages (gnupg for repository signing keys, curl for downloads if needed)
         if [ -n "${proxy}" ]; then
-            sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt update
-            sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt install -y gnupg
+            sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt update
+            sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt install -y gnupg
             if [ ${install_curl} -eq 1 ]; then
-                sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt install -y curl
+                sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt install -y curl
             fi
         else
             sudo -E DEBIAN_FRONTEND=noninteractive apt update
@@ -642,9 +842,9 @@ case "${distro}" in
         verify_apt_not_busy
         # Update package lists and install curl if needed for downloads
         if [ -n "${proxy}" ]; then
-            sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt update
+            sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt update
             if [ ${install_curl} -eq 1 ]; then
-                sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt install -y curl
+                sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt install -y curl
             fi
         else
             sudo -E DEBIAN_FRONTEND=noninteractive apt update
@@ -671,7 +871,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -682,6 +882,8 @@ case "${distro}" in
     *zure\ Linux*)
         if [ "${distro_major_version}" -eq 3 ]; then
             echo "Configuring for Azure Linux 3..."
+        elif [ "${distro_major_version}" -eq 4 ]; then
+            echo "Configuring for Azure Linux 4..."
         else
             exit_failure 133 "$0: unsupported Linux distribution: ${distro}:${distro_major_version}.${distro_minor_version}. For supported OSs, see https://learn.microsoft.com/en-us/azure/azure-arc/servers/prerequisites#supported-operating-systems"
         fi
@@ -690,7 +892,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -722,7 +924,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -751,7 +953,7 @@ case "${distro}" in
         # Install curl if needed for downloads
         if [ ${install_curl} -eq 1 ]; then
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} ${yum} -y install curl
+                sudo -E "https_proxy=${proxy}" ${yum} -y install curl
             else
                 sudo -E ${yum} -y install curl
             fi
@@ -834,6 +1036,7 @@ if [ $apt -eq 1 ]; then
     install_cmd="apt"
     if [ -n "${altdownloadfile}" ]; then
         # Install from local .deb file
+        prepare_himds_sockets_for_target
 	    sudo -E DEBIAN_FRONTEND=noninteractive apt install "${tempdir}/azcmagent.deb"
     else
         # Configure Microsoft repository only when missing.
@@ -854,7 +1057,7 @@ if [ $apt -eq 1 ]; then
        
         # Update package lists to include Microsoft repository
         if [ -n "${proxy}" ]; then
-            sudo -E https_proxy=${proxy} apt-get update
+            sudo -E "https_proxy=${proxy}" apt-get update
         else
             sudo -E apt-get update
         fi
@@ -867,15 +1070,17 @@ if [ $apt -eq 1 ]; then
             if ! [ -n "$(apt-cache policy azcmagent | grep ${desired_version})" ]; then
                 exit_failure 147 "$0: desired_version not found: $desired_version"
             fi
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt install -y azcmagent=${desired_version}*
+                sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt install -y azcmagent=${desired_version}*
             else
                 sudo -E DEBIAN_FRONTEND=noninteractive apt install -y azcmagent=${desired_version}*
             fi
         else
             # Installing the latest available version of azcmagent package
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} DEBIAN_FRONTEND=noninteractive apt install -y azcmagent
+                sudo -E "https_proxy=${proxy}" DEBIAN_FRONTEND=noninteractive apt install -y azcmagent
             else
                 sudo -E DEBIAN_FRONTEND=noninteractive apt install -y azcmagent
             fi
@@ -886,6 +1091,7 @@ elif [ $zypper -eq 1 ]; then
     install_cmd="zypper"
     if [ -n "${altdownloadfile}" ]; then
         # Install from local .rpm file
+        prepare_himds_sockets_for_target
 	    sudo -E zypper install -y "${tempdir}/azcmagent.rpm"
     else
     
@@ -907,7 +1113,7 @@ elif [ $zypper -eq 1 ]; then
         
         # Refresh zypper metadata so the new PMC repo is available for version resolution
         if [ -n "${proxy}" ]; then
-            sudo -E https_proxy=${proxy} zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" || true
+            sudo -E "https_proxy=${proxy}" zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" || true
         else
             sudo zypper --gpg-auto-import-keys refresh --repo "Microsoft Production" || true
         fi
@@ -920,15 +1126,17 @@ elif [ $zypper -eq 1 ]; then
             if ! [ -n "$(zypper --no-refresh --gpg-auto-import-keys search -s azcmagent 2>/dev/null | grep ${desired_version})" ]; then
                 exit_failure 147 "$0: desired_version not found: $desired_version"
             fi
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} zypper --no-refresh --gpg-auto-import-keys --non-interactive install -y -l azcmagent=${desired_version}
+                sudo -E "https_proxy=${proxy}" zypper --no-refresh --gpg-auto-import-keys --non-interactive install -y -l azcmagent=${desired_version}
             else
                 sudo -E zypper --no-refresh --gpg-auto-import-keys --non-interactive install -y -l azcmagent=${desired_version}
             fi
         else
             # Installing the latest available version of azcmagent package
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
-                sudo -E https_proxy=${proxy} zypper --no-refresh --gpg-auto-import-keys --non-interactive install -y -l azcmagent
+                sudo -E "https_proxy=${proxy}" zypper --no-refresh --gpg-auto-import-keys --non-interactive install -y -l azcmagent
             else
                 sudo -E zypper --no-refresh -vv --gpg-auto-import-keys --non-interactive install -y -l azcmagent
             fi
@@ -939,6 +1147,7 @@ else
     install_cmd="${yum}"
     if [ -n "${altdownloadfile}" ]; then
         # Install from local .rpm file
+        prepare_himds_sockets_for_target
         if [ $localinstall -eq 0 ]; then
             sudo -E ${yum} -y install "${tempdir}/azcmagent.rpm"
         else
@@ -977,6 +1186,7 @@ else
             if ! [ -n "${desired_version_match}" ]; then
                 exit_failure 147 "$0: desired_version not found: $desired_version"
             fi
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
                 sudo -E https_proxy="${proxy}" ${yum} --setopt=skip_if_unavailable=True -y install azcmagent-${desired_version}
             else
@@ -984,6 +1194,7 @@ else
             fi
         else
             # Installing the latest available version of azcmagent package
+            prepare_himds_sockets_for_target
             if [ -n "${proxy}" ]; then
                 sudo -E https_proxy="${proxy}" ${yum} --setopt=skip_if_unavailable=True -y install azcmagent
             else
@@ -1006,14 +1217,17 @@ fi
 # Check if package installation was successful
 install_exit_code=$?
 if [ $install_exit_code -ne 0 ]; then
+    restore_himds_sockets
     exit_failure 143 "$0: error installing azcmagent (exit code: $install_exit_code). See '$install_cmd' command logs for more information."
 fi
+
+reconcile_himds_sockets_after_install
 
 # Configure proxy settings for azcmagent if specified
 if [ -n "${proxy}" ]; then
     echo "Configuring proxy..."
     # Set proxy URL in azcmagent configuration
-    sudo azcmagent config set proxy.url ${proxy}
+    sudo azcmagent config set proxy.url "${proxy}"
 elif [ "${noproxy}" -eq 1 ]; then
     echo "Clearing proxy..."
     # Clear any existing proxy configuration
